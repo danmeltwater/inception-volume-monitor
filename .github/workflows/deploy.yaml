@@ -1,0 +1,90 @@
+name: Deploy to AKS
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - dev
+          - prod
+      image_tag:
+        description: 'Image tag to deploy (e.g. sha-abc1234 or v0.2.0)'
+        required: true
+        type: string
+  push:
+    branches:
+      - main
+    paths:
+      - 'infra/k8s/**'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy-dev:
+    name: Deploy DEV
+    if: github.event_name == 'push' || inputs.environment == 'dev'
+    runs-on: arc-indium-arm64
+    environment: dev
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Azure login
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_DEV }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AKS_SUBSCRIPTION_ID_DEV }}
+
+      - name: Set AKS context
+        uses: azure/aks-set-context@feccebbbc6043c2191f489b2fcaf526a30624eed # v4.0.0
+        with:
+          resource-group: ${{ vars.AKS_CLUSTER_RG_DEV }}
+          cluster-name: ${{ vars.AKS_CLUSTER_NAME_DEV }}
+
+      - name: Set image tag
+        run: |
+          TAG="${{ inputs.image_tag }}"
+          if [ -z "$TAG" ]; then TAG="sha-$(git rev-parse --short HEAD)"; fi
+          echo "IMAGE_TAG=$TAG" >> $GITHUB_ENV
+
+      - name: Apply manifests
+        run: |
+          kubectl -n inception-dev apply -f infra/k8s/inception-dev/azure/
+          kubectl -n inception-dev set image deployment/inception-volume-monitor \
+            inception-volume-monitor=ghcr.io/meltwater/inception-volume-monitor:${IMAGE_TAG}
+          kubectl -n inception-dev rollout status deployment/inception-volume-monitor --timeout=5m
+
+  deploy-prod:
+    name: Deploy PROD
+    if: inputs.environment == 'prod'
+    runs-on: arc-cobalt-arm64
+    environment: prod
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Azure login
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_PROD }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AKS_SUBSCRIPTION_ID_PROD }}
+
+      - name: Set AKS context
+        uses: azure/aks-set-context@feccebbbc6043c2191f489b2fcaf526a30624eed # v4.0.0
+        with:
+          resource-group: ${{ vars.AKS_CLUSTER_RG_PROD }}
+          cluster-name: ${{ vars.AKS_CLUSTER_NAME_PROD }}
+
+      - name: Apply manifests
+        run: |
+          kubectl -n inception-prod apply -f infra/k8s/inception-prod/azure/
+          kubectl -n inception-prod set image deployment/inception-volume-monitor \
+            inception-volume-monitor=ghcr.io/meltwater/inception-volume-monitor:${{ inputs.image_tag }}
+          kubectl -n inception-prod rollout status deployment/inception-volume-monitor --timeout=5m

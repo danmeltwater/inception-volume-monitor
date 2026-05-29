@@ -1,0 +1,59 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 0,
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Collector duration (p95)",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, provider, mediaType) (rate(inception_collector_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{provider}}/{{mediaType}}"
+        }
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}
+    },
+    {
+      "type": "timeseries",
+      "title": "Docs collected per hour (latest gauge)",
+      "targets": [
+        {
+          "expr": "inception_collector_docs_total",
+          "legendFormat": "{{provider}}/{{source}}/{{mediaType}}"
+        }
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}
+    },
+    {
+      "type": "timeseries",
+      "title": "Collector errors",
+      "targets": [
+        {
+          "expr": "sum by (provider, reason) (rate(inception_collector_errors_total[5m]))",
+          "legendFormat": "{{provider}} {{reason}}"
+        }
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8}
+    },
+    {
+      "type": "timeseries",
+      "title": "Alerts fired",
+      "targets": [
+        {
+          "expr": "sum by (severity, provider) (increase(inception_alerts_fired_total[15m]))",
+          "legendFormat": "{{provider}} {{severity}}"
+        }
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8}
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": ["inception", "volume", "meltwater"],
+  "templating": {"list": []},
+  "time": {"from": "now-24h", "to": "now"},
+  "timezone": "",
+  "title": "Inception Volume Monitor",
+  "uid": "inception-volume-monitor",
+  "version": 1
+}

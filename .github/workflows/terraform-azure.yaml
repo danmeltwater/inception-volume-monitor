@@ -1,0 +1,59 @@
+name: Terraform Azure Build
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'infra/terraform/azure/**/*.tf'
+  push:
+    branches:
+      - main
+    paths:
+      - 'infra/terraform/azure/**/*.tf'
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: write
+
+jobs:
+  terraform-ci-cd-dev:
+    name: Terraform Azure CI/CD - DEV
+    concurrency:
+      group: terraform-azure-dev-inception-volume-monitor
+      cancel-in-progress: false
+    uses: meltwater/github-actions-terraform-azure/.github/workflows/ci-cd-run.yml@50e299f73e250d9f6b82deba193edd1caea61715
+    with:
+      runner: 'arc-indium-arm64'
+      working_directory: 'infra/terraform/azure/dev/northeurope/inception-volume-monitor'
+      tf_version: '1.15.3'
+      apply: ${{ github.event_name == 'push' }}
+      azure_client_id: ${{ vars.AZURE_CLIENT_ID_DEV }}
+      kubernetes_provider: true
+      aks_subscription_id: ${{ vars.AKS_SUBSCRIPTION_ID_DEV }}
+      aks_resource_group_name: ${{ vars.AKS_CLUSTER_RG_DEV }}
+      aks_cluster_name: ${{ vars.AKS_CLUSTER_NAME_DEV }}
+    secrets:
+      TFE_TOKEN: ${{ secrets.TF_TOKEN_app_terraform_io }}
+      GIT_SSH_KEY: ${{ secrets.git_ssh_key }}
+
+  terraform-ci-cd-prod:
+    name: Terraform Azure CI/CD - PROD
+    concurrency:
+      group: terraform-azure-prod-inception-volume-monitor
+      cancel-in-progress: false
+    uses: meltwater/github-actions-terraform-azure/.github/workflows/ci-cd-run.yml@50e299f73e250d9f6b82deba193edd1caea61715
+    with:
+      runner: 'arc-cobalt-arm64'
+      working_directory: 'infra/terraform/azure/prod/northeurope/inception-volume-monitor'
+      tf_version: '1.15.3'
+      apply: ${{ github.event_name == 'push' }}
+      azure_client_id: ${{ vars.AZURE_CLIENT_ID_PROD }}
+      kubernetes_provider: true
+      aks_subscription_id: ${{ vars.AKS_SUBSCRIPTION_ID_PROD }}
+      aks_resource_group_name: ${{ vars.AKS_CLUSTER_RG_PROD }}
+      aks_cluster_name: ${{ vars.AKS_CLUSTER_NAME_PROD }}
+    secrets:
+      TFE_TOKEN: ${{ secrets.TF_TOKEN_app_terraform_io }}
+      GIT_SSH_KEY: ${{ secrets.git_ssh_key }}

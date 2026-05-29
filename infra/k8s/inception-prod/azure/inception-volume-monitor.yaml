@@ -1,0 +1,254 @@
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "100"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "100"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "100"
+    nginx.ingress.kubernetes.io/whitelist-source-range: "172.18.0.0/15, 10.103.0.0/16, 10.7.0.0/17, 10.199.0.0/16" # AWS VPN, K8S FKS, K8S HYDROGEN, Azure Shared PROD
+  name: inception-volume-monitor-ingress-internal
+  namespace: inception-prod
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: inception-volume-monitor.k8s-cobalt.internal.azure.meltwater.io
+      http:
+        paths:
+          - backend:
+              service:
+                name: inception-volume-monitor
+                port:
+                  number: 80
+            path: /
+            pathType: Prefix
+  tls:
+    - hosts:
+        - inception-volume-monitor.k8s-cobalt.internal.azure.meltwater.io
+      secretName: inception-volume-monitor-internal-tls
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inception-volume-monitor
+  namespace: inception-prod
+spec:
+  type: ClusterIP
+  selector:
+    app: inception-volume-monitor
+  ports:
+    - port: 80
+      targetPort: 8080
+      protocol: TCP
+      name: http
+    - port: 8081
+      targetPort: 8081
+      protocol: TCP
+      name: mcp
+    - port: 8082
+      targetPort: 8082
+      protocol: TCP
+      name: mgmt
+
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: inception-volume-monitor
+  namespace: inception-prod
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: inception-volume-monitor
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inception-volume-monitor
+  namespace: inception-prod
+  labels:
+    app.kubernetes.io/name: inception-volume-monitor
+spec:
+  minReadySeconds: 10
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  replicas: 2
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app: inception-volume-monitor
+  template:
+    metadata:
+      labels:
+        app: inception-volume-monitor
+      annotations:
+        harvest: 'prod'
+        logging.meltwater.io/system: 'inception'
+        logging.meltwater.io/service: 'inception_volume_monitor'
+        logging.meltwater.io/type: 'nested_json'
+        prometheus.io/scrape: 'true'
+        prometheus.io/path: '/actuator/prometheus'
+        prometheus.io/port: '8082'
+    spec:
+      securityContext:
+        runAsUser: 10100
+        runAsGroup: 10100
+        fsGroup: 10100
+        supplementalGroups: [10100]
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 10
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values:
+                        - inception-volume-monitor
+                topologyKey: kubernetes.io/hostname
+      volumes:
+        - name: configmap-properties
+          configMap:
+            name: inception-volume-monitor
+            items:
+              - key: application.yml
+                path: application.yml
+        - name: tmp
+          emptyDir: {}
+      imagePullSecrets:
+        - name: ghcr-login-secret
+      containers:
+        - name: inception-volume-monitor
+          image: ghcr.io/meltwater/inception-volume-monitor
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+              name: http
+            - containerPort: 8081
+              name: mcp
+            - containerPort: 8082
+              name: mgmt
+          resources:
+            requests:
+              memory: "768Mi"
+              cpu: "0.2"
+            limits:
+              memory: "1536Mi"
+              cpu: "1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 10100
+            runAsGroup: 10100
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          startupProbe:
+            httpGet:
+              path: '/actuator/health/liveness'
+              port: 8082
+            initialDelaySeconds: 30
+            failureThreshold: 60
+            successThreshold: 1
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: '/actuator/health/liveness'
+              port: 8082
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: '/actuator/health/readiness'
+              port: 8082
+            periodSeconds: 10
+          volumeMounts:
+            - name: configmap-properties
+              mountPath: /configs/spring
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          env:
+            - name: SPRING_CONFIG_ADDITIONAL_LOCATION
+              value: "file:/configs/spring/"
+            - name: HIKARI_MAXIMUM_POOL_SIZE
+              value: "10"
+            - name: HIKARI_MINIMUM_IDLE
+              value: "2"
+            - name: POSTGRES_URL
+              value: "jdbc:postgresql://csubs-psql-ivm-prod-ne.postgres.database.azure.com:5432/csubs-psql-ivm-prod-ne"
+            - name: POSTGRES_USER
+              value: "inception_volume_monitor_db_admin"
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: inception-volume-monitor
+                  key: db-pwd
+            - name: MELTWATER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: inception-volume-monitor-auth
+                  key: meltwater-api-key
+            - name: SLACK_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: inception-volume-monitor-auth
+                  key: slack-webhook-url
+            - name: SLACK_ENABLED
+              value: "true"
+            - name: SLACK_CHANNEL
+              value: "#ingestion-alerts"
+            - name: JAVA_TOOL_OPTIONS
+              value: "-javaagent:/opt/opentelemetry-javaagent.jar"
+            - name: OTEL_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: OTEL_SERVICE_NAME
+              value: inception-volume-monitor
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://$(OTEL_IP):4317"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            - name: OTEL_LOGS_EXPORTER
+              value: "none"
+            - name: OTEL_METRICS_EXPORTER
+              value: "none"
+            - name: OTEL_TRACES_EXPORTER
+              value: "otlp"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "service.name=inception-volume-monitor,application.name=inception,api.name=inception-volume-monitor,cx.application.name=inception,cx.subsystem.name=inception-volume-monitor,100_sampling=true"
+            - name: CX_RESOURCE_EXTRA_ATTRIBUTES
+              value: "100_sampling=true"
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: inception-volume-monitor
+  namespace: inception-prod
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: inception-volume-monitor
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

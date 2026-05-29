@@ -1,0 +1,126 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: inception-volume-monitor
+  namespace: inception-dev
+data:
+  application.yml: |+
+    server:
+      port: 8080
+
+    management:
+      server:
+        port: 8082
+      endpoints:
+        web:
+          exposure:
+            include: health,info,prometheus,metrics
+      endpoint:
+        health:
+          probes:
+            enabled: true
+          show-details: when-authorized
+        prometheus:
+          enabled: true
+      prometheus:
+        metrics:
+          export:
+            enabled: true
+      metrics:
+        tags:
+          application: inception-volume-monitor
+
+    spring:
+      application:
+        name: inception-volume-monitor
+      datasource:
+        url: ${POSTGRES_URL}
+        username: ${POSTGRES_USER}
+        password: ${DB_PASSWORD}
+        hikari:
+          maximum-pool-size: ${HIKARI_MAXIMUM_POOL_SIZE:10}
+          minimum-idle: ${HIKARI_MINIMUM_IDLE:2}
+          leak-detection-threshold: 30000
+          connection-timeout: 30000
+      jpa:
+        open-in-view: false
+        hibernate:
+          ddl-auto: validate
+        properties:
+          hibernate:
+            jdbc:
+              time_zone: UTC
+      flyway:
+        enabled: true
+        locations: classpath:db/migration
+      threads:
+        virtual:
+          enabled: true
+      ai:
+        mcp:
+          server:
+            name: inception-volume-monitor
+            version: 0.1.0
+            stdio: false
+            sse-message-endpoint: /mcp/message
+            type: SYNC
+
+    inception:
+      providers:
+        - name: youtube
+          providerType: ir
+          sourceId: social:youtube
+          mediaTypes: [vi, cm]
+        - name: facebook
+          providerType: ir
+          sourceId: social:facebook
+          mediaTypes: [sc, cm]
+      collector:
+        cron: "0 5 * * * *"
+        meltwater:
+          baseUrl: ${MELTWATER_BASE_URL:https://mi.content.fairhair.ai}
+          apiKey: ${MELTWATER_API_KEY:}
+          clientName: consoltools
+          timeout: 60s
+          lookbackDays: 365
+          maxSplitDepth: 3
+      alerts:
+        enabled: true
+        cron: "0 */15 * * * *"
+        cooldown: PT1H
+        defaults:
+          hourlyDropPct: 0.5
+          dailyDropPct: 0.4
+          sustainedLowHours: 3
+          sustainedLowPct: 0.4
+        overrides: {}
+        slack:
+          enabled: ${SLACK_ENABLED:true}
+          webhookUrl: ${SLACK_WEBHOOK_URL:}
+          channel: ${SLACK_CHANNEL:#ingestion-alerts}
+        webhook:
+          enabled: ${WEBHOOK_ENABLED:false}
+          url: ${WEBHOOK_URL:}
+          headers: []
+
+    resilience4j:
+      retry:
+        instances:
+          meltwater:
+            max-attempts: 3
+            wait-duration: 2s
+            retry-exceptions:
+              - org.springframework.web.client.ResourceAccessException
+              - org.springframework.web.client.HttpServerErrorException
+
+    springdoc:
+      swagger-ui:
+        path: /swagger-ui.html
+      api-docs:
+        path: /v3/api-docs
+
+    logging:
+      level:
+        root: INFO
+        com.inception: INFO

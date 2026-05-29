@@ -1,0 +1,23 @@
+terraform {
+  cloud {
+    organization = "meltwater"
+    workspaces {
+      name = "TFS-Inception-volume-monitor-dev-azure"
+    }
+  }
+}
+
+data "terraform_remote_state" "main" {
+  backend = "remote"
+
+  config = {
+    organization = "meltwater"
+    workspaces = {
+      name = "TFS-Inception-main-dev-azure"
+    }
+  }
+}
+
+data "external" "env" {
+  program = ["../../../modules/env.sh"]
+}
